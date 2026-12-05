@@ -1,0 +1,79 @@
+name: Build Aqood Pro Windows 64-bit EXE (Win7-Win11)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-windows-x64:
+    name: Build Aqood Pro Windows 64-bit EXE (Win 7 - Win 11)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP archive (if present) & locate project directory
+        run: |
+          if [ ! -f package.json ]; then
+            while IFS= read -r -d '' zfile; do
+              echo "Extracting ZIP: $zfile"
+              ZIP_PATH="$zfile" powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath $env:ZIP_PATH -DestinationPath "." -Force'
+            done < <(find . -maxdepth 3 -type f -name "*.zip" -not -path "./.git/*" -not -path "./node_modules/*" -print0)
+          fi
+
+          PKG_FILE=$(find . -maxdepth 4 -type f -name "package.json" -not -path "*/node_modules/*" -not -path "*/.git/*" | head -n 1)
+          if [ -z "$PKG_FILE" ]; then
+            echo "ERROR: Could not find package.json even after extracting ZIP files."
+            ls -la
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PKG_FILE")
+          echo "Found project at: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & Electron 22 (Win7-Win11)
+        run: |
+          cd "$PROJECT_DIR"
+          npm install --legacy-peer-deps
+          npm install --no-save --legacy-peer-deps electron@22.3.27 electron-builder@24.13.3
+
+      - name: Build desktop bundle (Frontend + Local Server)
+        run: |
+          cd "$PROJECT_DIR"
+          npm run build:desktop
+          if [ ! -f dist/index.html ] || [ ! -f dist-server/server.cjs ] || [ ! -f electron/main.cjs ]; then
+            echo "ERROR: Missing required desktop build artifacts."
+            ls -la
+            exit 1
+          fi
+
+      - name: Package Windows 64-bit EXE (Setup & Portable)
+        run: |
+          cd "$PROJECT_DIR"
+          if grep -q '"from": *"\.env"' electron-builder.json && [ ! -f .env ]; then
+            touch .env
+          fi
+          npx electron-builder --win --x64 --config electron-builder.json --publish never
+
+      - name: Upload Windows 64-bit EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aqood-Pro-Windows-64bit-EXE
+          path: "**/dist-desktop/*.exe"
+          if-no-files-found: error
